@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CORS Test for send-invoice-email Edge Function</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .success {
+            background-color: #d4edda;
+            border-color: #c3e6cb;
+        }
+        .error {
+            background-color: #f8d7da;
+            border-color: #f5c6cb;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        .log {
+            background-color: #f8f9fa;
+            border: 1px solid #dee2e6;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            font-family: monospace;
+            white-space: pre-wrap;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>CORS Test for send-invoice-email Edge Function</h1>
+    <p><strong>Current Origin:</strong> <span id="currentOrigin"></span></p>
+    
+    <div class="test-section">
+        <h2>Configuration</h2>
+        <label for="functionUrl">Edge Function URL:</label>
+        <input type="text" id="functionUrl" style="width: 100%; margin: 5px 0;" 
+               value="https://yppyiisuvytbblusvtoh.supabase.co/functions/v1/send-invoice-email">
+        
+        <label for="apiKey">Supabase Anon Key:</label>
+        <input type="text" id="apiKey" style="width: 100%; margin: 5px 0;" 
+               value="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlwcHlpaXN1dnl0YmJsdXN2dG9oIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTA5NTYzNjAsImV4cCI6MjA2NjUzMjM2MH0.cNNx7Qng_kZzwKrPuXprGjmaMWorlWevmiO8_J92aTs">
+        
+        <label for="projectId">Project ID:</label>
+        <input type="text" id="projectId" style="width: 100%; margin: 5px 0;" 
+               value="yppyiisuvytbblusvtoh">
+    </div>
+
+    <div class="test-section">
+        <h2>Test Controls</h2>
+        <button onclick="testPreflight()">Test CORS Preflight (OPTIONS)</button>
+        <button onclick="testActualRequest()">Test Actual Request (POST)</button>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <div class="test-section">
+        <h2>Test Results</h2>
+        <div id="log" class="log">Ready to test CORS functionality...\n</div>
+    </div>
+
+    <script>
+        // Set current origin
+        document.getElementById('currentOrigin').textContent = window.location.origin;
+
+        function log(message, type = 'info') {
+            const logElement = document.getElementById('log');
+            const timestamp = new Date().toISOString();
+            const prefix = type === 'error' ? '❌' : type === 'success' ? '✅' : 'ℹ️';
+            logElement.textContent += `[${timestamp}] ${prefix} ${message}\n`;
+            logElement.scrollTop = logElement.scrollHeight;
+        }
+
+        function clearLog() {
+            document.getElementById('log').textContent = 'Log cleared...\n';
+        }
+
+        async function testPreflight() {
+            const url = document.getElementById('functionUrl').value;
+            const apiKey = document.getElementById('apiKey').value;
+            
+            log('Testing CORS preflight request...');
+            log(`Origin: ${window.location.origin}`);
+            
+            try {
+                const response = await fetch(url, {
+                    method: 'OPTIONS',
+                    headers: {
+                        'Origin': window.location.origin,
+                        'Access-Control-Request-Method': 'POST',
+                        'Access-Control-Request-Headers': 'authorization, content-type, apikey',
+                        'Authorization': `Bearer ${apiKey}`
+                    }
+                });
+
+                log(`Preflight response status: ${response.status}`, response.ok ? 'success' : 'error');
+                
+                // Check CORS headers
+                const corsHeaders = {
+                    'Access-Control-Allow-Origin': response.headers.get('Access-Control-Allow-Origin'),
+                    'Access-Control-Allow-Methods': response.headers.get('Access-Control-Allow-Methods'),
+                    'Access-Control-Allow-Headers': response.headers.get('Access-Control-Allow-Headers'),
+                    'Access-Control-Max-Age': response.headers.get('Access-Control-Max-Age')
+                };
+                
+                log(`CORS Headers: ${JSON.stringify(corsHeaders, null, 2)}`);
+                
+                if (corsHeaders['Access-Control-Allow-Origin']) {
+                    log('✅ CORS preflight successful!', 'success');
+                } else {
+                    log('❌ CORS preflight failed - missing Access-Control-Allow-Origin header', 'error');
+                }
+                
+            } catch (error) {
+                log(`Preflight request failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testActualRequest() {
+            const url = document.getElementById('functionUrl').value;
+            const apiKey = document.getElementById('apiKey').value;
+            const projectId = document.getElementById('projectId').value;
+            
+            if (!apiKey) {
+                log('Please enter your Supabase anon key', 'error');
+                return;
+            }
+            
+            if (!projectId) {
+                log('Please enter your project ID', 'error');
+                return;
+            }
+            
+            log('Testing actual POST request...');
+            log(`Origin: ${window.location.origin}`);
+            
+            const testPayload = {
+                to: 'test@example.com',
+                subject: 'CORS Test Email',
+                message: 'This is a test email to verify CORS functionality.',
+                project_id: projectId
+            };
+            
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`,
+                        'apikey': apiKey,
+                        'X-User-Project-Id': projectId
+                    },
+                    body: JSON.stringify(testPayload)
+                });
+
+                log(`POST response status: ${response.status}`);
+                
+                const responseText = await response.text();
+                log(`Response body: ${responseText}`);
+                
+                // Check CORS headers in response
+                const corsOrigin = response.headers.get('Access-Control-Allow-Origin');
+                log(`Response CORS Origin: ${corsOrigin}`);
+                
+                if (response.ok) {
+                    log('✅ POST request successful!', 'success');
+                } else if (response.status === 400 || response.status === 404) {
+                    log('✅ POST request CORS working (expected error due to config)', 'success');
+                } else {
+                    log(`❌ POST request failed with status ${response.status}`, 'error');
+                }
+                
+            } catch (error) {
+                log(`POST request failed: ${error.message}`, 'error');
+                
+                // Check if it's a CORS error
+                if (error.message.includes('CORS') || error.message.includes('fetch')) {
+                    log('This appears to be a CORS-related error', 'error');
+                }
+            }
+        }
+
+        // Log initial state
+        log('CORS test page loaded from localhost server.');
+        log(`Current origin: ${window.location.origin}`);
+        log('This should properly test CORS from the correct origin.');
+    </script>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Upload MIME Type Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .file-info {
+            background: #f5f5f5;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 3px;
+        }
+        .supported {
+            color: green;
+        }
+        .unsupported {
+            color: red;
+        }
+    </style>
+</head>
+<body>
+    <h1>File Upload MIME Type Test</h1>
+    
+    <div class="test-section">
+        <h2>Test File Upload with Multiple Formats</h2>
+        <p>This test page helps verify that the file upload functionality supports multiple MIME types.</p>
+        
+        <input type="file" id="fileInput" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.rtf,.ppt,.pptx,.png,.jpg,.jpeg,.gif,.bmp,.zip">
+        <button onclick="testFiles()">Test Selected Files</button>
+        
+        <div id="results"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Supported MIME Types</h2>
+        <ul>
+            <li>application/pdf - PDF documents</li>
+            <li>application/msword - Word documents (.doc)</li>
+            <li>application/vnd.openxmlformats-officedocument.wordprocessingml.document - Word documents (.docx)</li>
+            <li>application/vnd.ms-excel - Excel files (.xls)</li>
+            <li>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet - Excel files (.xlsx)</li>
+            <li>text/csv - CSV files</li>
+            <li>application/csv - CSV files (alternative)</li>
+            <li>text/plain - Text files</li>
+            <li>application/rtf - RTF documents</li>
+            <li>application/vnd.ms-powerpoint - PowerPoint files (.ppt)</li>
+            <li>application/vnd.openxmlformats-officedocument.presentationml.presentation - PowerPoint files (.pptx)</li>
+            <li>image/png - PNG images</li>
+            <li>image/jpeg - JPEG images</li>
+            <li>image/jpg - JPG images</li>
+            <li>image/gif - GIF images</li>
+            <li>image/bmp - BMP images</li>
+            <li>application/zip - ZIP archives</li>
+            <li>application/x-zip-compressed - ZIP archives (alternative)</li>
+            <li>application/octet-stream - Generic binary files</li>
+        </ul>
+    </div>
+
+    <script>
+        const allowedTypes = [
+            'application/pdf',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'text/csv',
+            'application/csv',
+            'text/plain',
+            'application/rtf',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'image/png',
+            'image/jpeg',
+            'image/jpg',
+            'image/gif',
+            'image/bmp',
+            'application/zip',
+            'application/x-zip-compressed',
+            'application/octet-stream'
+        ];
+
+        function testFiles() {
+            const fileInput = document.getElementById('fileInput');
+            const results = document.getElementById('results');
+            
+            if (!fileInput.files.length) {
+                results.innerHTML = '<p>Please select one or more files to test.</p>';
+                return;
+            }
+
+            let html = '<h3>Test Results:</h3>';
+            
+            Array.from(fileInput.files).forEach(file => {
+                const isSupported = allowedTypes.includes(file.type);
+                const statusClass = isSupported ? 'supported' : 'unsupported';
+                const statusText = isSupported ? 'SUPPORTED' : 'NOT SUPPORTED';
+                
+                html += `
+                    <div class="file-info">
+                        <strong>File:</strong> ${file.name}<br>
+                        <strong>Size:</strong> ${(file.size / 1024 / 1024).toFixed(2)} MB<br>
+                        <strong>MIME Type:</strong> ${file.type || 'unknown'}<br>
+                        <strong>Status:</strong> <span class="${statusClass}">${statusText}</span>
+                    </div>
+                `;
+            });
+            
+            results.innerHTML = html;
+        }
+
+        // Test specific file types
+        function getFileTypeFromMimeType(mimeType) {
+            const mimeTypeMap = {
+                'application/pdf': 'PDF',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel',
+                'application/vnd.ms-excel': 'Excel',
+                'text/csv': 'CSV',
+                'application/csv': 'CSV',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word',
+                'application/msword': 'Word',
+                'text/plain': 'Text',
+                'image/png': 'PNG Image',
+                'image/jpeg': 'JPEG Image',
+                'image/jpg': 'JPG Image',
+                'application/zip': 'ZIP Archive',
+                'application/x-zip-compressed': 'ZIP Archive'
+            };
+
+            return mimeTypeMap[mimeType] || 'Document';
+        }
+
+        // Display the mapping on page load
+        window.onload = function() {
+            console.log('File upload MIME type test page loaded');
+            console.log('Supported MIME types:', allowedTypes);
+        };
+    </script>
+</body>
+</html>

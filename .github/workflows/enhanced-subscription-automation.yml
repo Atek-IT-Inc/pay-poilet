@@ -1,0 +1,427 @@
+name: Enhanced Subscription Management Automation
+
+on:
+  schedule:
+    # Run reminder job every 2 hours during business hours (9 AM - 5 PM EST)
+    - cron: '0 14,16,18,20,22 * * 1-5'  # 9 AM, 11 AM, 1 PM, 3 PM, 5 PM EST (UTC+5)
+    
+    # Run expiry enforcement every hour during extended hours
+    - cron: '0 13-23 * * 1-5'  # 8 AM - 6 PM EST (UTC+5)
+    
+    # Run metrics calculation daily at 6 AM EST
+    - cron: '0 11 * * *'  # 6 AM EST (UTC+5)
+    
+    # Run analytics refresh twice daily
+    - cron: '0 11,23 * * *'  # 6 AM and 6 PM EST
+    
+    # Weekend maintenance (reduced frequency)
+    - cron: '0 16 * * 0,6'  # 11 AM EST on weekends
+
+  workflow_dispatch:
+    inputs:
+      job_type:
+        description: 'Type of job to run'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - reminders
+          - expiry
+          - metrics
+          - analytics
+          - health_check
+      
+      force_run:
+        description: 'Force run outside business hours'
+        required: false
+        default: false
+        type: boolean
+      
+      test_mode:
+        description: 'Run in test mode (no actual changes)'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+  SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+  EMAIL_SERVICE_API_KEY: ${{ secrets.EMAIL_SERVICE_API_KEY }}
+
+jobs:
+  determine-jobs:
+    runs-on: ubuntu-latest
+    outputs:
+      run_reminders: ${{ steps.schedule.outputs.run_reminders }}
+      run_expiry: ${{ steps.schedule.outputs.run_expiry }}
+      run_metrics: ${{ steps.schedule.outputs.run_metrics }}
+      run_analytics: ${{ steps.schedule.outputs.run_analytics }}
+      is_business_hours: ${{ steps.schedule.outputs.is_business_hours }}
+      current_time_est: ${{ steps.schedule.outputs.current_time_est }}
+    
+    steps:
+      - name: Determine what jobs to run
+        id: schedule
+        run: |
+          # Get current time in EST
+          current_utc=$(date -u +%H)
+          current_day=$(date -u +%u)  # 1=Monday, 7=Sunday
+          
+          # Convert UTC to EST (UTC-5, or UTC-4 during DST)
+          # Simplified: assume EST (UTC-5) for now
+          current_est=$((current_utc - 5))
+          if [ $current_est -lt 0 ]; then
+            current_est=$((current_est + 24))
+          fi
+          
+          echo "current_time_est=$current_est" >> $GITHUB_OUTPUT
+          
+          # Determine if it's business hours (9 AM - 5 PM EST, Monday-Friday)
+          is_business_hours="false"
+          if [ $current_day -le 5 ] && [ $current_est -ge 9 ] && [ $current_est -le 17 ]; then
+            is_business_hours="true"
+          fi
+          echo "is_business_hours=$is_business_hours" >> $GITHUB_OUTPUT
+          
+          # Determine which jobs to run based on schedule or manual input
+          job_type="${{ github.event.inputs.job_type || 'scheduled' }}"
+          force_run="${{ github.event.inputs.force_run || 'false' }}"
+          
+          run_reminders="false"
+          run_expiry="false"
+          run_metrics="false"
+          run_analytics="false"
+          
+          if [ "$job_type" = "all" ] || [ "$job_type" = "scheduled" ]; then
+            # Scheduled logic
+            if [ "$is_business_hours" = "true" ] || [ "$force_run" = "true" ]; then
+              run_reminders="true"
+              run_expiry="true"
+            fi
+            
+            # Metrics run daily at 6 AM EST
+            if [ $current_est -eq 6 ]; then
+              run_metrics="true"
+            fi
+            
+            # Analytics run twice daily
+            if [ $current_est -eq 6 ] || [ $current_est -eq 18 ]; then
+              run_analytics="true"
+            fi
+          else
+            # Manual job selection
+            case "$job_type" in
+              "reminders") run_reminders="true" ;;
+              "expiry") run_expiry="true" ;;
+              "metrics") run_metrics="true" ;;
+              "analytics") run_analytics="true" ;;
+              "health_check") 
+                run_reminders="true"
+                run_expiry="true"
+                run_metrics="true"
+                run_analytics="true"
+                ;;
+            esac
+          fi
+          
+          echo "run_reminders=$run_reminders" >> $GITHUB_OUTPUT
+          echo "run_expiry=$run_expiry" >> $GITHUB_OUTPUT
+          echo "run_metrics=$run_metrics" >> $GITHUB_OUTPUT
+          echo "run_analytics=$run_analytics" >> $GITHUB_OUTPUT
+          
+          echo "🕐 Current time: $current_est:00 EST"
+          echo "🏢 Business hours: $is_business_hours"
+          echo "📧 Run reminders: $run_reminders"
+          echo "⏰ Run expiry: $run_expiry"
+          echo "📊 Run metrics: $run_metrics"
+          echo "📈 Run analytics: $run_analytics"
+
+  send-reminders:
+    needs: determine-jobs
+    if: needs.determine-jobs.outputs.run_reminders == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send subscription reminders
+        id: reminders
+        run: |
+          echo "📧 Sending subscription reminders..."
+
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "$SUPABASE_URL/functions/v1/enhanced-subscription-reminder" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"test_mode": ${{ github.event.inputs.test_mode || false }}}')
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Reminder job failed with HTTP $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+
+          # Parse response and extract metrics
+          success=$(echo "$body" | jq -r '.success // false')
+          total_reminders=$(echo "$body" | jq -r '.summary.total_reminders // 0')
+          successful_reminders=$(echo "$body" | jq -r '.summary.successful_reminders // 0')
+          failed_reminders=$(echo "$body" | jq -r '.summary.failed_reminders // 0')
+
+          echo "success=$success" >> $GITHUB_OUTPUT
+          echo "total_reminders=$total_reminders" >> $GITHUB_OUTPUT
+          echo "successful_reminders=$successful_reminders" >> $GITHUB_OUTPUT
+          echo "failed_reminders=$failed_reminders" >> $GITHUB_OUTPUT
+
+          if [ "$success" != "true" ]; then
+            echo "❌ Reminder job failed"
+            exit 1
+          fi
+
+          echo "✅ Sent $successful_reminders/$total_reminders reminders successfully"
+
+      - name: Notify on reminder failures
+        if: failure() || (steps.reminders.outputs.failed_reminders != '0')
+        run: |
+          failed_count="${{ steps.reminders.outputs.failed_reminders || 'unknown' }}"
+          
+          curl -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "text": "🚨 Subscription Reminder Job Alert",
+              "attachments": [{
+                "color": "danger",
+                "fields": [
+                  {"title": "Failed Reminders", "value": "'$failed_count'", "short": true},
+                  {"title": "Time", "value": "'$(date)'", "short": true},
+                  {"title": "Environment", "value": "Production", "short": true}
+                ]
+              }]
+            }'
+
+  process-expiry:
+    needs: determine-jobs
+    if: needs.determine-jobs.outputs.run_expiry == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Process subscription expiry
+        id: expiry
+        run: |
+          echo "⏰ Processing subscription expiry..."
+
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "$SUPABASE_URL/functions/v1/enhanced-subscription-expiry" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"test_mode": ${{ github.event.inputs.test_mode || false }}}')
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Expiry enforcement failed with HTTP $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+
+          # Parse response and extract metrics
+          success=$(echo "$body" | jq -r '.success // false')
+          suspended_count=$(echo "$body" | jq -r '.summary.suspended_subscriptions // 0')
+          reactivated_count=$(echo "$body" | jq -r '.summary.reactivated_subscriptions // 0')
+          errors=$(echo "$body" | jq -r '.summary.errors // 0')
+
+          echo "success=$success" >> $GITHUB_OUTPUT
+          echo "suspended_count=$suspended_count" >> $GITHUB_OUTPUT
+          echo "reactivated_count=$reactivated_count" >> $GITHUB_OUTPUT
+          echo "errors=$errors" >> $GITHUB_OUTPUT
+
+          if [ "$success" != "true" ]; then
+            echo "❌ Expiry enforcement failed"
+            exit 1
+          fi
+
+          echo "✅ Suspended: $suspended_count, Reactivated: $reactivated_count"
+
+      - name: Notify on critical expiry actions
+        if: steps.expiry.outputs.suspended_count != '0' || steps.expiry.outputs.reactivated_count != '0'
+        run: |
+          suspended="${{ steps.expiry.outputs.suspended_count }}"
+          reactivated="${{ steps.expiry.outputs.reactivated_count }}"
+          
+          color="warning"
+          if [ "$suspended" != "0" ]; then
+            color="danger"
+          fi
+          
+          curl -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "text": "📊 Subscription Status Changes",
+              "attachments": [{
+                "color": "'$color'",
+                "fields": [
+                  {"title": "Suspended", "value": "'$suspended'", "short": true},
+                  {"title": "Reactivated", "value": "'$reactivated'", "short": true},
+                  {"title": "Time", "value": "'$(date)'", "short": true}
+                ]
+              }]
+            }'
+
+  calculate-metrics:
+    needs: determine-jobs
+    if: needs.determine-jobs.outputs.run_metrics == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Calculate subscription metrics
+        id: metrics
+        run: |
+          echo "📊 Calculating subscription metrics..."
+
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "$SUPABASE_URL/functions/v1/calculate-subscription-metrics" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"date": "'$(date +%Y-%m-%d)'"}')
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Metrics calculation failed with HTTP $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+
+          success=$(echo "$body" | jq -r '.success // false')
+
+          if [ "$success" != "true" ]; then
+            echo "❌ Metrics calculation failed"
+            exit 1
+          fi
+
+          echo "✅ Metrics calculated successfully"
+
+  refresh-analytics:
+    needs: determine-jobs
+    if: needs.determine-jobs.outputs.run_analytics == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Refresh subscription analytics
+        id: analytics
+        run: |
+          echo "📈 Refreshing subscription analytics..."
+
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "$SUPABASE_URL/functions/v1/refresh-subscription-analytics" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json")
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Analytics refresh failed with HTTP $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+
+          success=$(echo "$body" | jq -r '.success // false')
+
+          if [ "$success" != "true" ]; then
+            echo "❌ Analytics refresh failed"
+            exit 1
+          fi
+
+          echo "✅ Analytics refreshed successfully"
+
+  health-check:
+    needs: [determine-jobs, send-reminders, process-expiry, calculate-metrics, refresh-analytics]
+    if: always()
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: System health check
+        run: |
+          echo "🏥 Performing system health check..."
+          
+          # Check Supabase connectivity
+          response=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/subscriptions?select=count" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY")
+          
+          if [ "$response" != "200" ]; then
+            echo "❌ Supabase connectivity failed (HTTP $response)"
+            exit 1
+          fi
+          
+          echo "✅ System health check passed"
+
+      - name: Send daily summary
+        if: needs.determine-jobs.outputs.current_time_est == '6'  # 6 AM EST daily summary
+        run: |
+          reminders_success="${{ needs.send-reminders.result }}"
+          expiry_success="${{ needs.process-expiry.result }}"
+          metrics_success="${{ needs.calculate-metrics.result }}"
+          analytics_success="${{ needs.refresh-analytics.result }}"
+          
+          # Determine overall status
+          overall_status="success"
+          if [ "$reminders_success" = "failure" ] || [ "$expiry_success" = "failure" ] || [ "$metrics_success" = "failure" ] || [ "$analytics_success" = "failure" ]; then
+            overall_status="failure"
+          fi
+          
+          color="good"
+          if [ "$overall_status" = "failure" ]; then
+            color="danger"
+          fi
+          
+          curl -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "text": "📊 Daily Subscription Management Summary",
+              "attachments": [{
+                "color": "'$color'",
+                "fields": [
+                  {"title": "Reminders", "value": "'$reminders_success'", "short": true},
+                  {"title": "Expiry Processing", "value": "'$expiry_success'", "short": true},
+                  {"title": "Metrics", "value": "'$metrics_success'", "short": true},
+                  {"title": "Analytics", "value": "'$analytics_success'", "short": true},
+                  {"title": "Date", "value": "'$(date +%Y-%m-%d)'", "short": true},
+                  {"title": "Overall Status", "value": "'$overall_status'", "short": true}
+                ]
+              }]
+            }'
+
+      - name: Cleanup and maintenance
+        run: |
+          echo "🧹 Performing cleanup tasks..."
+          
+          # Clean up old webhook records (keep last 30 days)
+          cleanup_date=$(date -d "30 days ago" +%Y-%m-%d)
+          
+          curl -s -X POST \
+            "$SUPABASE_URL/rest/v1/rpc/cleanup_old_webhooks" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"cutoff_date": "'$cleanup_date'"}'
+          
+          echo "✅ Cleanup completed"

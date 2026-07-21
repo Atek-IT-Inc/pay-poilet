@@ -1,0 +1,20 @@
+[build]
+  publish = "dist"
+  command = "npm run build"
+
+[build.environment]
+  NODE_VERSION = "18"
+
+# Environment variables for production
+# Note: These should be set in Netlify's dashboard under Site settings > Environment variables
+# The values below are placeholders - use the actual values from your .env file
+
+# Required environment variables:
+# VITE_SUPABASE_URL = "https://yppyiisuvytbblusvtoh.supabase.co"
+# VITE_SUPABASE_ANON_KEY = "your_actual_anon_key_here"
+
+# Redirect rules for SPA
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

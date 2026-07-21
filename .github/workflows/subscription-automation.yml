@@ -1,0 +1,150 @@
+name: Subscription Management Automation
+
+on:
+  schedule:
+    # Reminder job: Daily at 9:00 AM EST/EDT (2:00 PM UTC / 1:00 PM UTC during DST)
+    - cron: '0 14 * * *'  # Winter (EST)
+    # Expiry enforcement: Every hour during business hours EST/EDT
+    - cron: '0 14-22 * * *'  # 9 AM - 5 PM EST (Winter)
+  workflow_dispatch: # Allow manual trigger
+    inputs:
+      job_type:
+        description: 'Job type to run'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+        - both
+        - reminders
+        - expiry
+
+jobs:
+  subscription-reminders:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.job_type == 'reminders' || github.event.inputs.job_type == 'both') || (github.event_name == 'schedule' && github.event.schedule == '0 14 * * *')
+    
+    steps:
+      - name: Send Subscription Reminders
+        run: |
+          echo "🔔 Starting subscription reminder job..."
+          
+          # Determine current timezone (EST/EDT)
+          current_month=$(date +%m)
+          current_day=$(date +%d)
+          
+          # Simple DST check (March 2nd Sunday to November 1st Sunday)
+          if [[ $current_month -gt 3 && $current_month -lt 11 ]] || \
+             [[ $current_month -eq 3 && $current_day -ge 8 ]] || \
+             [[ $current_month -eq 11 && $current_day -lt 1 ]]; then
+            timezone="EDT"
+            echo "🌞 Using EDT timezone"
+          else
+            timezone="EST"
+            echo "❄️ Using EST timezone"
+          fi
+          
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "${{ secrets.SUPABASE_URL }}/functions/v1/subscription-reminder-job" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Subscription reminder job failed with status $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+          
+          echo "✅ Subscription reminder job completed successfully"
+
+      - name: Log Reminder Results
+        if: success()
+        run: |
+          echo "📊 Subscription reminder job completed"
+          echo "Next scheduled run: $(date -d 'tomorrow 9:00 AM' '+%Y-%m-%d %H:%M:%S EST/EDT')"
+
+      - name: Handle Reminder Failure
+        if: failure()
+        run: |
+          echo "❌ Subscription reminder job failed"
+          echo "Please check the logs and Supabase function status"
+          # Here you could add notification logic (Slack, email, etc.)
+
+  subscription-expiry-enforcement:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.job_type == 'expiry' || github.event.inputs.job_type == 'both') || github.event_name == 'schedule'
+    
+    steps:
+      - name: Enforce Subscription Expiry
+        run: |
+          echo "⏰ Starting subscription expiry enforcement job..."
+          
+          # Get current hour in EST/EDT
+          current_hour=$(TZ='America/New_York' date +%H)
+          echo "Current hour in EST/EDT: $current_hour"
+          
+          response=$(curl -s -w "\n%{http_code}" -X POST \
+            "${{ secrets.SUPABASE_URL }}/functions/v1/subscription-expiry-enforcement" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+
+          http_code=$(echo "$response" | tail -n1)
+          body=$(echo "$response" | sed '$d')
+
+          echo "HTTP Status: $http_code"
+          echo "Response: $body"
+
+          if [ "$http_code" != "200" ]; then
+            echo "❌ Subscription expiry enforcement failed with status $http_code"
+            echo "Response body: $body"
+            exit 1
+          fi
+          
+          echo "✅ Subscription expiry enforcement completed successfully"
+
+      - name: Log Expiry Results
+        if: success()
+        run: |
+          echo "📊 Subscription expiry enforcement completed"
+          echo "Next scheduled run: $(date -d '+1 hour' '+%Y-%m-%d %H:%M:%S EST/EDT')"
+
+      - name: Handle Expiry Failure
+        if: failure()
+        run: |
+          echo "❌ Subscription expiry enforcement failed"
+          echo "Please check the logs and Supabase function status"
+          # Here you could add notification logic (Slack, email, etc.)
+
+  health-check:
+    runs-on: ubuntu-latest
+    needs: [subscription-reminders, subscription-expiry-enforcement]
+    if: always()
+    
+    steps:
+      - name: Overall Health Check
+        run: |
+          echo "🏥 Subscription automation health check"
+          
+          reminder_status="${{ needs.subscription-reminders.result }}"
+          expiry_status="${{ needs.subscription-expiry-enforcement.result }}"
+          
+          echo "Reminder job status: $reminder_status"
+          echo "Expiry enforcement status: $expiry_status"
+          
+          if [[ "$reminder_status" == "failure" || "$expiry_status" == "failure" ]]; then
+            echo "⚠️ One or more subscription automation jobs failed"
+            echo "Please investigate and ensure subscription management is working correctly"
+            # Here you could add critical alerting
+          else
+            echo "✅ All subscription automation jobs completed successfully"
+          fi
+          
+          echo "📅 Current time: $(TZ='America/New_York' date)"
+          echo "🔄 Automation status: $([ "$reminder_status" == "success" ] && [ "$expiry_status" == "success" ] && echo "Healthy" || echo "Needs attention")"
